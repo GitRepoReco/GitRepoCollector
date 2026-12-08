@@ -52,5 +52,10 @@ services:
       PAGE_SIZE: 25
       LOG_LEVEL: INFO
 
+      # Profils GitHub saisis par un admin (facultatif, valeurs par défaut ci-dessous)
+      PROFILE_ENABLED: ${PROFILE_ENABLED:-1}
+      PROFILE_POLL_SECONDS: ${PROFILE_POLL_SECONDS:-20}
+      PROFILE_RELATIONS: ${PROFILE_RELATIONS:-starred,owned,watching}
+
 volumes:
   postgres_data:

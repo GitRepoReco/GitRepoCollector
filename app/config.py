@@ -36,3 +36,19 @@ STAR_TIERS: list[int] = sorted(
 LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 
 GITHUB_GRAPHQL_URL: str = "https://api.github.com/graphql"
+
+# Profils GitHub : le collecteur traite les demandes de la table profiles.requests (créées via l'API de l'analyseur)
+PROFILE_ENABLED: bool = os.getenv("PROFILE_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
+def _poll_seconds() -> int:
+    try:
+        return max(5, int(os.getenv("PROFILE_POLL_SECONDS", "20")))
+    except ValueError:        # valeur mal saisie : défaut, sans empêcher le collecteur de démarrer
+        return 20
+
+
+PROFILE_POLL_SECONDS: int = _poll_seconds()
+# Liens récupérés pour un profil : repos mis en favori (starred), possédés hors forks (owned), suivis (watching)
+PROFILE_RELATIONS: tuple[str, ...] = tuple(
+    r for r in dict.fromkeys(x.strip().lower() for x in os.getenv("PROFILE_RELATIONS", "starred,owned,watching").split(","))
+    if r in ("starred", "owned", "watching")
+)

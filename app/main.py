@@ -7,6 +7,7 @@ from config import LOG_LEVEL
 from database.schema import initialize_schemas
 from monitoring.heartbeat import heartbeat
 from services.historical import HistoricalCollector
+from services.profiles import start_worker as start_profile_worker
 from services.watcher import WatcherService
 
 
@@ -38,6 +39,9 @@ def main() -> None:
     logger.info("Initialisation/validation des schemas PostgreSQL...")
     heartbeat.update_phase("initializing_database")
     initialize_schemas()
+
+    # Profils GitHub saisis par un admin : traités en parallèle de la collecte historique (qui peut durer des heures)
+    start_profile_worker()
 
     logger.info("Démarrage de la collecte historique...")
     heartbeat.update_phase("historical_collection")

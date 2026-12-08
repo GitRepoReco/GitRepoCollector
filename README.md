@@ -256,3 +256,39 @@ Le collector reprend automatiquement là où il s'était arrêté :
 - les repositories déjà collectés sont mis à jour (UPSERT)
 - les commits déjà insérés sont ignorés (`ON CONFLICT DO NOTHING`)
 - la surveillance repart depuis le dernier `last_seen_commit_sha` stocké en base
+
+---
+
+## Profils GitHub (demandes saisies par un administrateur)
+
+Un administrateur saisit un compte GitHub sur le site ; l'API de l'analyseur enregistre une demande dans `profiles.requests`
+(statut `pending`). Le collecteur n'a pas d'API : un thread de fond (`services/profiles.py`) interroge cette table toutes les
+`PROFILE_POLL_SECONDS` secondes, prend la plus ancienne demande (`FOR UPDATE SKIP LOCKED`, jamais deux fois la même) et :
+
+1. lit le compte en **une** requête GraphQL (`QUERY_USER_PROFILE`, ~1 point) : repos mis en favori (`starred`), possédés hors forks
+   (`owned`) et suivis (`watching`), avec les mêmes champs que la recherche, donc les mêmes `id` que ceux déjà stockés ;
+2. retient au plus `max_repos` repos **distincts** (valeur recopiée dans la demande, 50 par défaut côté analyseur), en alternant les
+   types de lien pour qu'aucun ne monopolise le plafond ;
+3. écrit **uniquement les repos nouveaux** dans `github.repositories`, puis leur README et leurs stats comme la collecte historique
+   (les repos déjà suivis, au-dessus de 100 étoiles, ne sont pas touchés) ;
+4. remplace d'un bloc `profiles.profiles` et `profiles.profile_repos` (une transaction), puis passe la demande en `done`,
+   ou en `failed` avec un message (compte introuvable, erreur GitHub...).
+
+L'encodeur vectorise ensuite ces repos tout seul (il traite tout dépôt nouveau). Au redémarrage du collecteur, une demande restée
+`running` est remise en `pending`. Si le schéma `profiles` n'existe pas encore (GitRepoSetup pas à jour), le collecteur le signale
+une fois dans les logs et continue normalement.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PROFILE_ENABLED` | `1` | `0` désactive le traitement des profils |
+| `PROFILE_POLL_SECONDS` | `20` | intervalle de lecture de la file (minimum 5) |
+| `PROFILE_RELATIONS` | `starred,owned,watching` | liens récupérés (retirer un mot pour l'ignorer) |
+
+Essai à blanc (lit GitHub, n'écrit **rien** en base) pour vérifier un compte :
+
+```bash
+docker exec -it github_collector python -m services.profiles <login> [max_repos]
+```
+
+Tests : `pytest` lance les tests unitaires ; `PROFILES_TEST_DB=1` + `POSTGRES_*` (base jetable initialisée par GitRepoSetup) active
+les tests d'intégration (`TEST_ADMIN_USER` / `TEST_ADMIN_PASSWORD` pour le nettoyage : le rôle du collecteur n'a pas `DELETE` sur `github`).
