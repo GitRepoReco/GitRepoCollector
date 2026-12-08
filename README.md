@@ -94,7 +94,18 @@ Pour lancer en arrière-plan :
 ```bash
 docker compose up --build -d
 docker compose logs -f collector
+docker inspect --format '{{.State.Health.Status}}' github_collector
 ```
+
+Le collector écrit toutes les 15 secondes un heartbeat local avec sa phase
+courante. Le healthcheck Docker vérifie que ce heartbeat a moins de 60 secondes,
+que le processus indiqué est vivant et que PostgreSQL expose les schémas
+`github` et `monitoring`. Le statut passe successivement par `starting`,
+`healthy` ou `unhealthy`.
+
+L'emplacement et les intervalles peuvent être adaptés avec
+`HEARTBEAT_FILE`, `HEARTBEAT_INTERVAL_SECONDS` et
+`HEALTHCHECK_MAX_AGE_SECONDS`.
 
 Pour arrêter proprement :
 

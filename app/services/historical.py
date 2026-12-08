@@ -13,6 +13,7 @@ from github.queries import (
     QUERY_REPOSITORY_README,
     QUERY_REPOSITORY_STATS,
 )
+from monitoring.heartbeat import heartbeat
 from monitoring.rate_limit import RateLimitMonitor
 
 logger = logging.getLogger(__name__)
@@ -529,10 +530,12 @@ class HistoricalCollector:
 
             try:
                 # Phase 1 : metadata
+                heartbeat.update_phase(f"historical_metadata:{low}")
                 repos_in_tier = self._collect_tier_metadata(low, high, total_repos)
                 total_repos += len(repos_in_tier)
 
                 # Phase 2 : README, stats, topics, languages
+                heartbeat.update_phase(f"historical_readmes:{low}")
                 self._collect_tier_readmes(repos_in_tier)
 
             except Exception:
@@ -643,6 +646,9 @@ class HistoricalCollector:
                         completed=not has_next_page,
                     )
                     conn.commit()
+                    heartbeat.update_phase(
+                        f"historical_metadata:{low}:{segment_key}:{sort_order}"
+                    )
 
                     if MAX_REPOSITORIES and already_collected + len(collected_by_id) >= MAX_REPOSITORIES:
                         break
@@ -728,6 +734,9 @@ class HistoricalCollector:
             for future in as_completed(futures):
                 completed += 1
                 full_name, commit_sha, error = future.result()
+                heartbeat.update_phase(
+                    f"historical_readmes:{completed}/{len(repos_to_collect)}"
+                )
                 if error is None:
                     logger.debug(
                         "  [%d/%d] %s collecté.",

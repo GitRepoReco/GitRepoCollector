@@ -5,6 +5,7 @@ import types
 
 from config import LOG_LEVEL
 from database.schema import initialize_schemas
+from monitoring.heartbeat import heartbeat
 from services.historical import HistoricalCollector
 from services.watcher import WatcherService
 
@@ -20,12 +21,14 @@ def _configure_logging() -> None:
 
 def _handle_shutdown(signum: int, frame: types.FrameType | None) -> None:
     logging.getLogger(__name__).info("Signal %d reçu — arrêt propre.", signum)
+    heartbeat.stop()
     sys.exit(0)
 
 
 def main() -> None:
     _configure_logging()
     logger = logging.getLogger(__name__)
+    heartbeat.start()
 
     signal.signal(signal.SIGTERM, _handle_shutdown)
     signal.signal(signal.SIGINT, _handle_shutdown)
@@ -33,12 +36,15 @@ def main() -> None:
     logger.info("=== GitHub GraphQL Collector démarré ===")
 
     logger.info("Initialisation/validation des schemas PostgreSQL...")
+    heartbeat.update_phase("initializing_database")
     initialize_schemas()
 
     logger.info("Démarrage de la collecte historique...")
+    heartbeat.update_phase("historical_collection")
     HistoricalCollector().collect_all()
 
     logger.info("Démarrage du mode surveillance continue...")
+    heartbeat.update_phase("watching")
     WatcherService().run()
 
 

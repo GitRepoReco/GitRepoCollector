@@ -8,6 +8,7 @@ from config import STAR_TIERS, POLL_INTERVAL_SECONDS
 from database.connection import get_connection
 from github.client import GitHubGraphQLClient
 from github.queries import QUERY_SEARCH_REPOSITORIES
+from monitoring.heartbeat import heartbeat
 from monitoring.rate_limit import RateLimitMonitor
 from services.historical import (
     _parse_repo,
@@ -127,10 +128,12 @@ class WatcherService:
         logger.info("=== MODE WATCH ACTIF (intervalle : %ds) ===", POLL_INTERVAL_SECONDS)
         while True:
             try:
+                heartbeat.update_phase("watch_cycle")
                 self._watch_cycle()
             except Exception:
                 logger.exception("Erreur lors du cycle de surveillance.")
             logger.info("Prochain cycle dans %ds.", POLL_INTERVAL_SECONDS)
+            heartbeat.update_phase("watch_idle")
             time.sleep(POLL_INTERVAL_SECONDS)
 
     # ----------------------------------------------------------
