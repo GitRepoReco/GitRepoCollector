@@ -52,3 +52,17 @@ PROFILE_RELATIONS: tuple[str, ...] = tuple(
     r for r in dict.fromkeys(x.strip().lower() for x in os.getenv("PROFILE_RELATIONS", "starred,owned,watching").split(","))
     if r in ("starred", "owned", "watching")
 )
+
+# Automatic refresh of the profiles already synchronized: a profile whose last synchronization is older than PROFILE_REFRESH_DAYS gets a
+# new request (same queue as the manual ones). 0 disables it. At most PROFILE_REFRESH_BATCH requests are created per check
+# (every PROFILE_REFRESH_CHECK_SECONDS), which bounds the GitHub quota used.
+def _int_env(name: str, default: int, minimum: int) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except ValueError:        # badly typed value: default, without preventing the collector from starting
+        return default
+
+
+PROFILE_REFRESH_DAYS: int = _int_env("PROFILE_REFRESH_DAYS", 7, 0)
+PROFILE_REFRESH_BATCH: int = _int_env("PROFILE_REFRESH_BATCH", 5, 1)
+PROFILE_REFRESH_CHECK_SECONDS: int = _int_env("PROFILE_REFRESH_CHECK_SECONDS", 600, 30)

@@ -284,6 +284,25 @@ une fois dans les logs et continue normalement.
 | `PROFILE_POLL_SECONDS` | `20` | intervalle de lecture de la file (minimum 5) |
 | `PROFILE_RELATIONS` | `starred,owned,watching` | liens récupérés (retirer un mot pour l'ignorer) |
 
+### Rafraîchissement automatique des profils
+
+Un profil déjà synchronisé n'est plus figé : quand la boucle du thread n'a plus de demande à traiter, elle vérifie (au plus toutes les
+`PROFILE_REFRESH_CHECK_SECONDS` secondes) les profils dont la dernière synchronisation date de plus de `PROFILE_REFRESH_DAYS` jours et
+crée pour chacun une demande `pending` (`requested_by = 'auto-refresh'`, même `max_repos` que sa dernière demande). Elle suit ensuite
+le chemin des demandes manuelles : repos nouveaux collectés, liens remplacés en bloc, `synced_at` mis à jour. Garde-fous :
+
+- au plus `PROFILE_REFRESH_BATCH` demandes créées par vérification, les plus anciennes d'abord : le quota GitHub utilisé reste borné
+  (~1 point par profil + README/stats des seuls repos nouveaux) ;
+- jamais de doublon : un profil qui a déjà une demande `pending`/`running` est ignoré (index unique), les demandes manuelles passent avant ;
+- un profil demandé depuis moins de 24 h n'est pas redemandé (un échec ne boucle pas) ;
+- un compte que GitHub a déclaré introuvable n'est plus relancé automatiquement (seule une demande manuelle le refait).
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PROFILE_REFRESH_DAYS` | `7` | âge à partir duquel un profil est rafraîchi ; `0` désactive le rafraîchissement automatique |
+| `PROFILE_REFRESH_BATCH` | `5` | demandes créées au maximum par vérification |
+| `PROFILE_REFRESH_CHECK_SECONDS` | `600` | intervalle entre deux vérifications (minimum 30) |
+
 Essai à blanc (lit GitHub, n'écrit **rien** en base) pour vérifier un compte :
 
 ```bash

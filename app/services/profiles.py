@@ -20,7 +20,10 @@ from typing import Any
 import psycopg2
 import psycopg2.errors
 
-from config import PROFILE_ENABLED, PROFILE_POLL_SECONDS, PROFILE_RELATIONS
+import time
+
+from config import (PROFILE_ENABLED, PROFILE_POLL_SECONDS, PROFILE_REFRESH_BATCH, PROFILE_REFRESH_CHECK_SECONDS,
+                    PROFILE_REFRESH_DAYS, PROFILE_RELATIONS)
 from database.connection import get_connection
 from github.client import GitHubGraphQLClient
 from github.queries import QUERY_USER_PROFILE
@@ -136,6 +139,35 @@ def finish_request(conn: DBConn, request_id: int, status: str, n_repos: int | No
         cur.execute("UPDATE profiles.requests SET status = %s, finished_at = now(), n_repos = %s, message = %s WHERE id = %s",
                     (status, n_repos, (message or "")[:MAX_MESSAGE] or None, request_id))
     conn.commit()
+
+
+REFRESH_RETRY_HOURS = 24          # a profile is never re-requested more than once a day, whatever the previous outcome
+REFRESH_REQUESTER = "auto-refresh"
+
+
+def enqueue_stale_profiles(conn: DBConn, older_than_days: int, batch: int) -> list[str]:
+    """Creates a `pending` request for the (at most `batch`) synchronized profiles whose last synchronization is older than
+    `older_than_days`, the stalest first. Skipped: a profile that already has an active request, one requested during the last
+    REFRESH_RETRY_HOURS hours (a failing account is not retried in a loop), and one whose account GitHub reported as not found
+    (only a manual request retries it). The new request reuses the `max_repos` of the profile's last request.
+    Returns the logins queued. A concurrent manual request is harmless: the unique index on active requests drops the duplicate."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO profiles.requests (login, max_repos, requested_by) "
+            "SELECT p.login, COALESCE(last.max_repos, 50), %s "
+            "FROM profiles.profiles p "
+            "LEFT JOIN LATERAL (SELECT max_repos, status, message, requested_at FROM profiles.requests r "
+            "                   WHERE r.login = p.login ORDER BY r.id DESC LIMIT 1) last ON TRUE "
+            "WHERE p.synced_at < now() - make_interval(days => %s) "
+            "  AND (last.status IS NULL OR last.status IN ('done', 'failed')) "
+            "  AND (last.requested_at IS NULL OR last.requested_at < now() - make_interval(hours => %s)) "
+            "  AND NOT COALESCE(last.status = 'failed' AND last.message LIKE '%%not found%%', FALSE) "
+            "ORDER BY p.synced_at LIMIT %s "
+            "ON CONFLICT DO NOTHING RETURNING login",
+            (REFRESH_REQUESTER, older_than_days, REFRESH_RETRY_HOURS, batch))
+        logins = [r[0] for r in cur.fetchall()]
+    conn.commit()
+    return logins
 
 
 def existing_repo_ids(conn: DBConn, ids: list[str]) -> set[str]:
@@ -279,22 +311,37 @@ class ProfileWorker(threading.Thread):
         except Exception as exc:       # le thread ne doit jamais s'arrêter pour ça : la boucle réessaiera
             logger.warning("Profils : file de demandes inaccessible au démarrage (%s).", exc.__class__.__name__)
         warned = False
+        next_refresh = 0.0
         while not self._stop_event.is_set():
             wait = PROFILE_POLL_SECONDS
             try:
                 if self.process_next():
                     continue
                 warned = False
+                if PROFILE_REFRESH_DAYS > 0 and time.monotonic() >= next_refresh:      # only when the queue is empty: manual requests first
+                    next_refresh = time.monotonic() + PROFILE_REFRESH_CHECK_SECONDS
+                    self.refresh_stale()
             except (psycopg2.errors.UndefinedTable, psycopg2.errors.InvalidSchemaName, psycopg2.errors.InsufficientPrivilege):
-                if not warned:       # GitRepoSetup pas encore à jour : on le dit une fois, sans bruit ni arrêt du collecteur
-                    logger.warning("Profils : schéma `profiles` absent ou sans droits (05_schema_profiles.sql de GitRepoSetup ?). "
-                                   "Nouvelle tentative régulière.")
+                if not warned:       # GitRepoSetup not up to date yet: say it once, without noise or stopping the collector
+                    logger.warning("Profiles: `profiles` schema missing or no access rights (05_schema_profiles.sql of GitRepoSetup?). "
+                                   "Retrying regularly.")
                     warned = True
                 wait = max(PROFILE_POLL_SECONDS, 60)
             except Exception:
-                logger.exception("Profils : erreur inattendue (le thread continue).")
+                logger.exception("Profiles: unexpected error (the thread keeps running).")
                 wait = max(PROFILE_POLL_SECONDS, 60)
             self._stop_event.wait(wait)
+
+    def refresh_stale(self) -> list[str]:
+        """Queues the refresh of the profiles that have not been synchronized for PROFILE_REFRESH_DAYS days."""
+        conn = get_connection()
+        try:
+            logins = enqueue_stale_profiles(conn, PROFILE_REFRESH_DAYS, PROFILE_REFRESH_BATCH)
+        finally:
+            conn.close()
+        if logins:
+            logger.info("Profiles: automatic refresh queued for %s (not synchronized for %d days or more).", ", ".join(logins), PROFILE_REFRESH_DAYS)
+        return logins
 
 
 def start_worker() -> ProfileWorker | None:

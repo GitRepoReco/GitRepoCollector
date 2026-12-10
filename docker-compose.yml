@@ -56,6 +56,10 @@ services:
       PROFILE_ENABLED: ${PROFILE_ENABLED:-1}
       PROFILE_POLL_SECONDS: ${PROFILE_POLL_SECONDS:-20}
       PROFILE_RELATIONS: ${PROFILE_RELATIONS:-starred,owned,watching}
+      # Automatic refresh of the profiles already synchronized (0 days = disabled)
+      PROFILE_REFRESH_DAYS: ${PROFILE_REFRESH_DAYS:-7}
+      PROFILE_REFRESH_BATCH: ${PROFILE_REFRESH_BATCH:-5}
+      PROFILE_REFRESH_CHECK_SECONDS: ${PROFILE_REFRESH_CHECK_SECONDS:-600}
 
 volumes:
   postgres_data:
